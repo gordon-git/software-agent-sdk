@@ -131,6 +131,19 @@ def test_subscription_sends_codex_session_headers():
     assert opts["extra_headers"]["thread-id"] == "conv-abc"
 
 
+def test_responses_options_sends_configurable_session_headers():
+    """The Responses path also emits provider-declared session headers."""
+    llm = LLM(model="openai/gpt-5.4", session_headers=["x-opencode-session"])
+    context = LLMCallContext().for_conversation("conv-abc")
+
+    opts = select_responses_options(
+        llm, {}, include=None, store=None, call_context=context
+    )
+
+    assert opts["extra_headers"]["x-opencode-session"] == "conv-abc"
+    assert opts["extra_headers"]["x-litellm-session-id"] == "conv-abc"
+
+
 def test_subscription_without_conversation_sends_no_session_headers():
     opts = select_responses_options(
         _make_subscription_llm(), {}, include=None, store=None

@@ -511,6 +511,16 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         description="Optional HTTP headers to forward to LiteLLM requests.",
         json_schema_extra=field_meta(),
     )
+    session_headers: list[str] | None = Field(
+        default=None,
+        description=(
+            "Header names the conversation's session id is emitted under on "
+            "every LLM call, alongside ``x-litellm-session-id`` (e.g. "
+            "``['x-opencode-session']`` for OpenCode Go). Resolved per call, "
+            "so each conversation sends its own session id."
+        ),
+        json_schema_extra=field_meta(),
+    )
     input_cost_per_token: float | None = Field(
         default=None,
         ge=0,

@@ -22,6 +22,7 @@ class DummyLLM:
     temperature: float | None = 0.0
     max_output_tokens: int = 1024
     extra_headers: dict[str, str] | None = None
+    session_headers: list[str] | None = None
     reasoning_effort: str | None = None
     extended_thinking_budget: int | None = None
     litellm_extra_body: dict[str, Any] | None = None
@@ -458,6 +459,50 @@ def test_chat_options_sends_openrouter_session_id_for_affinity():
     assert out["extra_body"]["session_id"] == "conv-abc123"
     # litellm-internal tracing header is preserved alongside the affinity param.
     assert out["extra_headers"]["x-litellm-session-id"] == "conv-abc123"
+
+
+def test_chat_options_sends_configurable_session_headers():
+    """Provider-declared session headers carry the per-call session id (issue #7544)."""
+    llm = DummyLLM(model="openai/gpt-5.5", session_headers=["x-opencode-session"])
+    out = select_chat_options(
+        llm,
+        user_kwargs={},
+        has_tools=False,
+        call_context=LLMCallContext(session_id="conv-abc123"),
+    )
+    headers = out["extra_headers"]
+    assert headers["x-opencode-session"] == "conv-abc123"
+    assert headers["x-litellm-session-id"] == "conv-abc123"
+
+
+def test_chat_options_session_headers_resolve_per_call():
+    """Each conversation emits its own value under the configured header."""
+    llm = DummyLLM(model="openai/gpt-5.5", session_headers=["x-opencode-session"])
+    first = select_chat_options(
+        llm,
+        user_kwargs={},
+        has_tools=False,
+        call_context=LLMCallContext(session_id="conv-one"),
+    )
+    second = select_chat_options(
+        llm,
+        user_kwargs={},
+        has_tools=False,
+        call_context=LLMCallContext(session_id="conv-two"),
+    )
+    assert first["extra_headers"]["x-opencode-session"] == "conv-one"
+    assert second["extra_headers"]["x-opencode-session"] == "conv-two"
+
+
+def test_chat_options_omits_session_headers_when_unconfigured():
+    llm = DummyLLM(model="openai/gpt-5.5")
+    out = select_chat_options(
+        llm,
+        user_kwargs={},
+        has_tools=False,
+        call_context=LLMCallContext(session_id="conv-abc123"),
+    )
+    assert "x-opencode-session" not in out.get("extra_headers", {})
 
 
 def test_chat_options_sends_openrouter_session_id_from_scope():
