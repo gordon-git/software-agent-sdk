@@ -1,0 +1,102 @@
+---
+schemaVersion: '2'
+kind: sandbox
+name: openhands-agent-server
+displayName: OpenHands Agent Server (conversation runtime)
+description: |
+    Headless OpenHands agent-server for Docker Sandboxes conversation runtimes.
+    The outer agent-server creates one sandbox per conversation from this kit,
+    mounts the conversation's host state directories, and proxies the REST API to
+    the inner server on port 8000. The LLM configuration arrives with each
+    conversation request (encrypted with the per-conversation key), so no API
+    keys are baked into the sandbox image.
+sourceURL: https://github.com/OpenHands/software-agent-sdk
+
+sandbox:
+  # shell-docker already ships Node.js 22 and uv, so nothing else is baked in.
+  # No entrypoint: in detached mode the template keep-alive is PID 1, so the
+  # registry starts the launcher below with `sbx exec` instead. The kit's job is
+  # to install the inner agent-server and leave the launcher on disk.
+    image: docker/sandbox-templates:shell-docker
+
+ports:
+  # Auto-published at create to an ephemeral loopback port; the registry reads
+  # the mapping back and health-probes the inner server there.
+    - container: 8000
+      name: agent-server
+
+permissions:
+    network:
+        allow:
+      # LLM providers — deny-all baseline, so every endpoint the agent may call
+      # must be listed here, not just in credentials. The openhands/ provider
+      # prefix routes through the OpenHands proxy; vendor keys ride in the
+      # conversation request, not in kit credentials.
+            - api.anthropic.com
+            - api.openai.com
+            - generativelanguage.googleapis.com
+            - llm-proxy.app.all-hands.dev
+            - llm-proxy.eval.all-hands.dev
+            - openrouter.ai
+            - inference.do-ai.run
+      # uv / python toolchain (kit install and the agent's own uv/pip use)
+            - pypi.org
+            - files.pythonhosted.org
+            - astral.sh
+            - '*.astral.sh'
+      # node toolchain
+            - registry.npmjs.org
+            - nodejs.org
+      # git / gh workflows inside the sandbox
+            - github.com
+            - api.github.com
+            - raw.githubusercontent.com
+            - objects.githubusercontent.com
+            - codeload.github.com
+
+environment:
+    variables:
+        OPENHANDS_SUPPRESS_BANNER: '1'
+    # Only localhost bypasses the proxy; the registry reaches the inner server
+    # through the published port, and the sandbox talks to its own LLM client
+    # through the egress proxy. HTTP(S)_PROXY are deliberately not cleared.
+        NO_PROXY: localhost,127.0.0.1,host.docker.internal
+        no_proxy: localhost,127.0.0.1,host.docker.internal
+
+setup:
+    install:
+        - command: uv tool install openhands-agent-server==1.73.1
+          user: '1000'
+          description: "Install the inner agent-server (bin: agent-server) into the sandbox user's uv tool bin; bump the pin on release"
+        - command: |
+              cat > /usr/local/bin/openhands-agent-server-launch <<'EOF'
+              #!/usr/bin/env bash
+              set -euo pipefail
+              AGENT_SERVER=""
+              for candidate in \
+                "$(command -v agent-server 2>/dev/null || true)" \
+                "${HOME:-}/.local/bin/agent-server" \
+                /usr/local/bin/agent-server
+              do
+                if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+                  AGENT_SERVER="$candidate"
+                  break
+                fi
+              done
+              if [ -z "$AGENT_SERVER" ]; then
+                for candidate in /home/*/.local/bin/agent-server; do
+                  if [ -x "$candidate" ]; then
+                    AGENT_SERVER="$candidate"
+                    break
+                  fi
+                done
+              fi
+              if [ -z "$AGENT_SERVER" ]; then
+                echo "agent-server not installed (kit setup failed?)" >&2
+                exit 1
+              fi
+              exec "$AGENT_SERVER" --host 0.0.0.0 --port 8000
+              EOF
+              chmod +x /usr/local/bin/openhands-agent-server-launch
+          user: '0'
+          description: 'Install the launcher: starts the inner agent-server on 0.0.0.0:8000'

@@ -168,6 +168,21 @@ def test_server_info_reports_configured_conversation_runtime(tmp_path, monkeypat
         )
 
 
+def test_server_info_reports_sbx_conversation_runtime(tmp_path, monkeypatch):
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "persistence"))
+    app = create_app(
+        Config(
+            static_files_path=None,
+            conversation_runtime="sbx",
+            conversations_path=tmp_path / "conversations",
+            workspace_path=tmp_path / "workspaces",
+            secret_key=SecretStr("test-key"),
+        )
+    )
+    with TestClient(app) as sbx_client:
+        assert sbx_client.get("/server_info").json()["conversation_runtime"] == "sbx"
+
+
 def test_server_info_reports_runtime_timeout_cap(
     client,
     monkeypatch: pytest.MonkeyPatch,

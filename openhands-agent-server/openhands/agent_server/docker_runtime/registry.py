@@ -19,7 +19,10 @@ from uuid import UUID, uuid4
 
 from openhands.agent_server.config import V1_SESSION_API_KEY_ENV, Config
 from openhands.agent_server.conversation_registry import ConversationRegistry
-from openhands.agent_server.docker_runtime.provisioning import RuntimeProvisioningStore
+from openhands.agent_server.docker_runtime.provisioning import (
+    RuntimeIdentity,
+    RuntimeProvisioningStore,
+)
 from openhands.agent_server.docker_runtime.storage import DockerRuntimeStorage
 from openhands.agent_server.experimental_features import (
     RUNTIME_EXPERIMENTAL_FEATURES_ENV,
@@ -128,6 +131,11 @@ class ContainerLease:
 
 
 class DockerConversationRegistry(ConversationRegistry):
+    # The conversation runtime this registry's start route serves. Start
+    # requests may select it (or leave it unset); any other value is rejected.
+    # The sbx runtime overrides this to "sbx".
+    conversation_runtime_name: str = "docker"
+
     def __init__(self, config: Config, stores: ServerStores) -> None:
         super().__init__(config, stores)
         paths = (
@@ -643,6 +651,54 @@ class DockerConversationRegistry(ConversationRegistry):
             return {}
         return dict(settings.experimental_features) if settings else {}
 
+    def _build_runtime_env(
+        self,
+        identity: RuntimeIdentity,
+        options: ConversationContainerOptions,
+        *,
+        conversations_path: str,
+        persistence_dir: str,
+        worktree_root: str,
+    ) -> dict[str, str]:
+        """The environment for the in-conversation agent server.
+
+        Shared by the docker and sbx runtimes so both hand the inner server the
+        same credentials and tracing configuration. The conversation-state paths
+        are parameters because each runtime reaches them differently: docker
+        mounts them at fixed container paths, while sbx shares host directories.
+        Only the variables returned here reach the inner server; the rest of the
+        host environment stays behind.
+        """
+        env: dict[str, str] = {
+            "HOME": persistence_dir,
+            "OH_CONVERSATIONS_PATH": conversations_path,
+            "OH_PERSISTENCE_DIR": persistence_dir,
+            "OH_CONVERSATION_RUNTIME": "local",
+            "OH_CONVERSATION_WORKTREE_ROOT": worktree_root,
+            "OH_ENABLE_BROWSER": (
+                "1"
+                if container_browser_enabled(self.config) and options.browser
+                else "0"
+            ),
+            "OH_SECRET_KEY": identity.encryption_key.get_secret_value(),
+            V1_SESSION_API_KEY_ENV: identity.api_key.get_secret_value(),
+            "OH_RUNTIME_LAUNCHED_PROFILE": (
+                identity.launched_agent_profile.model_dump_json()
+                if identity.launched_agent_profile
+                else ""
+            ),
+            RUNTIME_EXPERIMENTAL_FEATURES_ENV: json.dumps(
+                self._experimental_features()
+            ),
+        }
+        if "DEBUG" in os.environ:
+            env["DEBUG"] = os.environ["DEBUG"]
+        for name in _OBSERVABILITY_ENV_VARS:
+            value = os.environ.get(name)
+            if value:
+                env[name] = value
+        return env
+
     def _build_container(self, conversation_id: UUID) -> ConversationContainer:
         identity = self.provisioning.load(conversation_id)
         options = identity.container or ConversationContainerOptions()
@@ -664,39 +720,19 @@ class DockerConversationRegistry(ConversationRegistry):
 
         env = sanitized_env()
         env.update(
-            {
-                "HOME": _PERSISTENCE_DIR,
-                "OH_CONVERSATIONS_PATH": _CONVERSATIONS_DIR,
-                "OH_PERSISTENCE_DIR": _PERSISTENCE_DIR,
-                "OH_CONVERSATION_RUNTIME": "local",
-                "OH_CONVERSATION_WORKTREE_ROOT": str(worktrees_dir),
-                "OH_ENABLE_BROWSER": (
-                    "1"
-                    if container_browser_enabled(self.config) and options.browser
-                    else "0"
-                ),
-                "OH_SECRET_KEY": identity.encryption_key.get_secret_value(),
-                V1_SESSION_API_KEY_ENV: identity.api_key.get_secret_value(),
-                "OH_RUNTIME_LAUNCHED_PROFILE": (
-                    identity.launched_agent_profile.model_dump_json()
-                    if identity.launched_agent_profile
-                    else ""
-                ),
-                RUNTIME_EXPERIMENTAL_FEATURES_ENV: json.dumps(
-                    self._experimental_features()
-                ),
-            }
+            self._build_runtime_env(
+                identity,
+                options,
+                conversations_path=_CONVERSATIONS_DIR,
+                persistence_dir=_PERSISTENCE_DIR,
+                worktree_root=str(worktrees_dir),
+            )
         )
-        if "DEBUG" in os.environ:
-            env["DEBUG"] = os.environ["DEBUG"]
-
-        # Forward host observability configuration so the in-container agent
-        # server initializes tracing with the same Laminar/OTEL backend.
+        # sanitized_env() copies the whole host environment, so it can carry
+        # empty copies of observability variables; drop any that are not
+        # actively set so they are not forwarded into the container.
         for name in _OBSERVABILITY_ENV_VARS:
-            value = os.environ.get(name)
-            if value:
-                env[name] = value
-            else:
+            if not env.get(name):
                 env.pop(name, None)
 
         flags: list[str] = []

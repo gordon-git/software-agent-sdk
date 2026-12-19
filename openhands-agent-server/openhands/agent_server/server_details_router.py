@@ -66,7 +66,7 @@ class ServerInfo(BaseModel):
     runtime_idle_timeout_seconds: float | None = Field(
         default_factory=lambda: get_runtime_idle_timeout_seconds()
     )
-    conversation_runtime: Literal["local", "docker"] = "local"
+    conversation_runtime: Literal["local", "docker", "sbx"] = "local"
     available_conversation_runtimes: list[ConversationRuntime] = Field(
         default_factory=list,
         description=(
@@ -164,7 +164,7 @@ def _usable_tools(browser_available: bool | None) -> list[str]:
 
 
 def build_server_info(
-    conversation_runtime: Literal["local", "docker"] = "local",
+    conversation_runtime: Literal["local", "docker", "sbx"] = "local",
     app_backend_ingress_url: str | None = None,
     conversation_runtime_selectable: bool = False,
     browser_available: bool | None = None,

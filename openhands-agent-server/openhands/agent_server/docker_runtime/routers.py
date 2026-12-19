@@ -224,8 +224,13 @@ async def start_docker_conversation(
 ) -> tuple[int, Any, UUID]:
     """Start a Docker conversation through the same path as the REST route."""
     body = body.copy()
-    if body.pop("conversation_runtime", None) not in (None, "docker"):
-        raise Unprocessable("This server only runs docker conversations")
+    selected_runtime = body.pop("conversation_runtime", None)
+    if selected_runtime is not None and selected_runtime != (
+        registry.conversation_runtime_name
+    ):
+        raise Unprocessable(
+            f"This server only runs {registry.conversation_runtime_name} conversations"
+        )
 
     workspace = body.get("workspace")
     if workspace is not None and (

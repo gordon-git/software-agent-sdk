@@ -97,4 +97,10 @@ def create_conversation_registry(
         )
 
         return DockerConversationRegistry(config, stores)
+    if config.conversation_runtime == "sbx":
+        from openhands.agent_server.sbx_runtime.registry import (
+            SbxConversationRegistry,
+        )
+
+        return SbxConversationRegistry(config, stores)
     return ConversationRegistry(config, stores)

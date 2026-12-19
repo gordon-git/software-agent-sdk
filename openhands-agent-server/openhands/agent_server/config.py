@@ -447,7 +447,7 @@ class Config(BaseModel):
             "server did not actually receive."
         ),
     )
-    conversation_runtime: Literal["local", "docker"] = "local"
+    conversation_runtime: Literal["local", "docker", "sbx"] = "local"
     conversation_runtime_selectable: bool = Field(
         default=False,
         description=(
@@ -478,6 +478,14 @@ class Config(BaseModel):
     conversation_container_cpus: float | None = Field(default=2.0, gt=0)
     conversation_container_pids_limit: int | None = Field(default=512, gt=0)
     conversation_container_startup_timeout: float = Field(default=120, gt=0)
+    sbx_kit_ref: str = Field(
+        default="",
+        description=(
+            "Kit reference for the inner agent-server image used by the sbx "
+            "conversation runtime (an OCI reference, or a local kit path). "
+            "Required when conversation_runtime is 'sbx'."
+        ),
+    )
     conversation_storage_disk_budget: float | None = Field(
         default=None,
         gt=0,
